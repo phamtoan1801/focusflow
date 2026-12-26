@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg-light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0a8cff" />
+      <stop offset="100%" stop-color="#0055d4" />
+    </linearGradient>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b202c" />
+      <stop offset="100%" stop-color="#0c0e14" />
+    </linearGradient>
+    <linearGradient id="arc-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#d6ecff" />
+    </linearGradient>
+    <linearGradient id="arc-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5ac8fa" />
+      <stop offset="100%" stop-color="#0a84ff" />
+    </linearGradient>
+    <style>
+      .bg { fill: url(#bg-light); }
+      .track { stroke: rgba(255, 255, 255, 0.28); }
+      .arc { stroke: url(#arc-light); }
+      .dot { fill: #ffffff; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: url(#bg-dark); }
+        .track { stroke: rgba(255, 255, 255, 0.16); }
+        .arc { stroke: url(#arc-dark); }
+        .dot { fill: #64d2ff; }
+      }
+    </style>
+  </defs>
+  <!-- Full-bleed square background; OS applies squircle/circle masking -->
+  <rect class="bg" x="0" y="0" width="512" height="512" />
+  <!-- Base concentric focus ring -->
+  <circle class="track" cx="256" cy="256" r="144" fill="none" stroke-width="44" />
+  <!-- Bold 270-degree luminous sweep arc -->
+  <path
+    class="arc"
+    d="M 256 112 A 144 144 0 1 1 112 256"
+    fill="none"
+    stroke-width="44"
+    stroke-linecap="round"
+  />
+  <!-- Centered focal dot -->
+  <circle class="dot" cx="256" cy="256" r="34" />
+</svg>

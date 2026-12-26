@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { AppSettings, PomodoroPresetId, StudyTask, TimerMode } from '../types';
+import type {
+  AmbientSoundId,
+  AppSettings,
+  PomodoroPresetId,
+  StudyTask,
+  TimerMode,
+} from '../types';
 import { formatClock } from '../utils/date';
-import { PRESET_DURATIONS } from '../utils/storage';
+import { AMBIENT_OPTIONS, PRESET_DURATIONS } from '../utils/storage';
 import { BottomSheet } from './BottomSheet';
 import {
   CheckIcon,
@@ -11,6 +17,7 @@ import {
   PlayIcon,
   ResetIcon,
   SlidersIcon,
+  SoundIcon,
 } from './Icons';
 
 interface FocusViewProps {
@@ -19,6 +26,7 @@ interface FocusViewProps {
   totalSeconds: number;
   focusMinutes: number;
   breakMinutes: number;
+  longBreakMinutes: number;
   isRunning: boolean;
   hasStarted: boolean;
   completedBanner: TimerMode | null;
@@ -36,6 +44,7 @@ interface FocusViewProps {
   onSelectTask: (taskId: string | null) => void;
   onDismissBanner: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onAmbientPreviewChange: (sound: AmbientSoundId | null) => void;
   onModalOpenChange: (isOpen: boolean) => void;
   onOpenAbout: () => void;
 }
@@ -53,6 +62,7 @@ export function FocusView({
   totalSeconds,
   focusMinutes,
   breakMinutes,
+  longBreakMinutes,
   isRunning,
   hasStarted,
   completedBanner,
@@ -70,22 +80,36 @@ export function FocusView({
   onSelectTask,
   onDismissBanner,
   onUpdateSettings,
+  onAmbientPreviewChange,
   onModalOpenChange,
   onOpenAbout,
 }: FocusViewProps) {
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
+  const [ambientSheetOpen, setAmbientSheetOpen] = useState(false);
 
   useEffect(() => {
-    onModalOpenChange(taskSheetOpen || settingsSheetOpen);
-  }, [taskSheetOpen, settingsSheetOpen, onModalOpenChange]);
+    onModalOpenChange(taskSheetOpen || settingsSheetOpen || ambientSheetOpen);
+  }, [taskSheetOpen, settingsSheetOpen, ambientSheetOpen, onModalOpenChange]);
+
+  useEffect(() => {
+    if (ambientSheetOpen && settings.ambientSound !== 'off') {
+      onAmbientPreviewChange(settings.ambientSound);
+    } else {
+      onAmbientPreviewChange(null);
+    }
+  }, [ambientSheetOpen, settings.ambientSound, onAmbientPreviewChange]);
 
   const incompleteTasks = tasks.filter((t) => !t.completed);
   const activeTask = tasks.find((t) => t.id === activeTaskId && !t.completed) ?? null;
+  const isBreakMode = mode !== 'focus';
+  const currentAmbient =
+    AMBIENT_OPTIONS.find((o) => o.id === settings.ambientSound) ?? AMBIENT_OPTIONS[0];
 
   const elapsedSeconds = Math.max(0, totalSeconds - remainingSeconds);
   const elapsedMinutes = Math.floor(elapsedSeconds / 60);
-  const progress = totalSeconds > 0 ? Math.min(1, Math.max(0, elapsedSeconds / totalSeconds)) : 0;
+  const progress =
+    totalSeconds > 0 ? Math.min(1, Math.max(0, elapsedSeconds / totalSeconds)) : 0;
   const strokeDashoffset = RING_CIRCUMFERENCE * (1 - progress);
   const litTicks = Math.round(progress * TICK_COUNT);
 
@@ -109,10 +133,15 @@ export function FocusView({
   }, []);
 
   const cycleIndex = completedCyclesToday % 4;
-  const displayCyclesDone =
-    cycleIndex === 0 && completedCyclesToday > 0 && mode === 'break' ? 4 : cycleIndex;
+  const recommendLongBreak = completedCyclesToday > 0 && cycleIndex === 0;
+  const displayCyclesDone = recommendLongBreak && isBreakMode ? 4 : cycleIndex;
 
-  let phaseLabel = mode === 'focus' ? 'Sẵn sàng' : 'Nghỉ ngắn';
+  let phaseLabel =
+    mode === 'focus'
+      ? 'Sẵn sàng'
+      : mode === 'longBreak'
+        ? 'Nghỉ dài'
+        : 'Nghỉ ngắn';
   if (isRunning) {
     phaseLabel = mode === 'focus' ? 'Đang tập trung' : 'Đang nghỉ';
   } else if (hasStarted && remainingSeconds > 0 && remainingSeconds < totalSeconds) {
@@ -150,20 +179,31 @@ export function FocusView({
 
       <div className="focus-layout">
         <div className="focus-mode-bar">
-          <div className="segmented" role="group" aria-label="Chế độ hẹn giờ Pomodoro">
+          <div
+            className="segmented segmented--three"
+            role="group"
+            aria-label="Chế độ hẹn giờ Pomodoro"
+          >
             <button
               type="button"
               aria-pressed={mode === 'focus'}
               onClick={() => onSelectMode('focus')}
             >
-              Tập trung · {focusMinutes}p
+              Tập trung {focusMinutes}p
             </button>
             <button
               type="button"
               aria-pressed={mode === 'break'}
               onClick={() => onSelectMode('break')}
             >
-              Nghỉ ngắn · {breakMinutes}p
+              Nghỉ {breakMinutes}p
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === 'longBreak'}
+              onClick={() => onSelectMode('longBreak')}
+            >
+              Nghỉ dài {longBreakMinutes}p
             </button>
           </div>
         </div>
@@ -185,6 +225,24 @@ export function FocusView({
               <ChevronRightIcon size={18} />
             </span>
           </button>
+
+          <button
+            type="button"
+            className="list-row"
+            onClick={() => setAmbientSheetOpen(true)}
+            aria-label={`Chọn âm thanh nền, hiện tại ${currentAmbient.label}`}
+          >
+            <span className="about-settings-label">
+              <SoundIcon size={18} />
+              <span>Âm thanh nền</span>
+            </span>
+            <span className="row-trailing-meta">
+              <span>{currentAmbient.label}</span>
+              <span className="chevron" aria-hidden="true">
+                <ChevronRightIcon size={16} />
+              </span>
+            </span>
+          </button>
         </div>
 
         {completedBanner && (
@@ -197,11 +255,15 @@ export function FocusView({
               <h2 className="completion-banner__title">
                 {completedBanner === 'focus'
                   ? 'Hoàn thành phiên tập trung!'
-                  : 'Hết giờ nghỉ ngắn'}
+                  : completedBanner === 'longBreak'
+                    ? 'Hết giờ nghỉ dài'
+                    : 'Hết giờ nghỉ ngắn'}
               </h2>
               <p className="completion-banner__desc">
                 {completedBanner === 'focus'
-                  ? `Đã cộng ${focusMinutes} phút vào thống kê hôm nay. Bạn muốn nghỉ ${breakMinutes} phút không?`
+                  ? recommendLongBreak
+                    ? `Đã đủ 4 phiên liên tiếp và cộng ${focusMinutes} phút. Bạn nên nghỉ dài ${longBreakMinutes} phút.`
+                    : `Đã cộng ${focusMinutes} phút vào thống kê hôm nay. Bạn muốn nghỉ ${breakMinutes} phút không?`
                   : `Bạn đã sẵn sàng quay lại phiên tập trung ${focusMinutes} phút chưa?`}
               </p>
             </div>
@@ -212,10 +274,12 @@ export function FocusView({
                   className="btn btn--prominent"
                   onClick={() => {
                     onDismissBanner();
-                    onSelectMode('break');
+                    onSelectMode(recommendLongBreak ? 'longBreak' : 'break');
                   }}
                 >
-                  Nghỉ ngắn {breakMinutes} phút
+                  {recommendLongBreak
+                    ? `Nghỉ dài ${longBreakMinutes} phút`
+                    : `Nghỉ ngắn ${breakMinutes} phút`}
                 </button>
               ) : (
                 <button
@@ -271,7 +335,7 @@ export function FocusView({
                     className={[
                       'timer-tick',
                       t.isMajor ? 'is-major' : '',
-                      isLit ? (mode === 'break' ? 'is-break-lit' : 'is-lit') : '',
+                      isLit ? (isBreakMode ? 'is-break-lit' : 'is-lit') : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
@@ -293,7 +357,7 @@ export function FocusView({
                 r={RING_RADIUS}
               />
               <circle
-                className={`timer-ring-progress${mode === 'break' ? ' is-break' : ''}`}
+                className={`timer-ring-progress${isBreakMode ? ' is-break' : ''}`}
                 cx={RING_SIZE / 2}
                 cy={RING_SIZE / 2}
                 r={RING_RADIUS}
@@ -306,9 +370,9 @@ export function FocusView({
               <span
                 className={`timer-phase-label${
                   isRunning
-                    ? mode === 'focus'
-                      ? ' is-active'
-                      : ' is-break-active'
+                    ? isBreakMode
+                      ? ' is-break-active'
+                      : ' is-active'
                     : ''
                 }`}
               >
@@ -346,7 +410,7 @@ export function FocusView({
             </button>
           </div>
 
-          {mode === 'break' ? (
+          {isBreakMode ? (
             <button
               type="button"
               className="btn btn--plain timer-secondary-action"
@@ -430,6 +494,63 @@ export function FocusView({
         )}
       </BottomSheet>
 
+      {/* Ambient Soundscape Bottom Sheet */}
+      <BottomSheet
+        open={ambientSheetOpen}
+        title="Âm thanh nền"
+        cancelLabel="Hủy"
+        confirmLabel="Xong"
+        onClose={() => setAmbientSheetOpen(false)}
+        onConfirm={() => setAmbientSheetOpen(false)}
+        initialDetent="medium"
+      >
+        <div className="list">
+          {AMBIENT_OPTIONS.map((opt) => {
+            const selected = settings.ambientSound === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className="list-row"
+                onClick={() => onUpdateSettings({ ambientSound: opt.id })}
+              >
+                <div className="focus-task-picker__label">
+                  <span className="focus-task-picker__value">{opt.label}</span>
+                  <span className="focus-task-picker__eyebrow">{opt.desc}</span>
+                </div>
+                {selected && (
+                  <span className="sheet-row-check">
+                    <CheckIcon size={18} />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="settings-section-label">
+          Âm lượng · {Math.round(settings.ambientVolume * 100)}%
+        </div>
+        <div className="card slider-card">
+          <input
+            type="range"
+            min={10}
+            max={100}
+            step={5}
+            value={Math.round(settings.ambientVolume * 100)}
+            onChange={(e) =>
+              onUpdateSettings({ ambientVolume: Number(e.target.value) / 100 })
+            }
+            className="ios-slider"
+            aria-label="Âm lượng âm thanh nền"
+            disabled={settings.ambientSound === 'off'}
+          />
+        </div>
+        <p className="t-footnote t-secondary" style={{ margin: '10px 4px 0', textAlign: 'center' }}>
+          Âm thanh tạo bằng Web Audio nội bộ, tự động phát khi đồng hồ đang chạy.
+        </p>
+      </BottomSheet>
+
       {/* Pomodoro Settings Bottom Sheet */}
       <BottomSheet
         open={settingsSheetOpen}
@@ -487,7 +608,9 @@ export function FocusView({
               role="switch"
               aria-checked={settings.autoStartBreak}
               aria-labelledby="setting-autobreak-label"
-              onClick={() => onUpdateSettings({ autoStartBreak: !settings.autoStartBreak })}
+              onClick={() =>
+                onUpdateSettings({ autoStartBreak: !settings.autoStartBreak })
+              }
             />
           </div>
           <div className="list-row">
@@ -498,7 +621,9 @@ export function FocusView({
               role="switch"
               aria-checked={settings.hapticsEnabled}
               aria-labelledby="setting-haptics-label"
-              onClick={() => onUpdateSettings({ hapticsEnabled: !settings.hapticsEnabled })}
+              onClick={() =>
+                onUpdateSettings({ hapticsEnabled: !settings.hapticsEnabled })
+              }
             />
           </div>
         </div>

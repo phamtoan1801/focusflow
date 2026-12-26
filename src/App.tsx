@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AmbientSoundId,
   AppSettings,
   FocusSession,
   StudyTask,
@@ -9,11 +10,14 @@ import type {
   TimerPrefs,
   UndoSnapshot,
 } from './types';
+import { ambientAudio } from './utils/ambientAudio';
 import { getLocalDateKey } from './utils/date';
 import { triggerHaptic } from './utils/haptics';
 import {
+  exportBackupJson,
   loadInitialData,
   makeId,
+  parseBackupJson,
   PRESET_DURATIONS,
   saveSessions,
   saveSettings,
@@ -21,6 +25,7 @@ import {
   saveTimerPrefs,
 } from './utils/storage';
 import { AboutSheet } from './components/AboutSheet';
+import { updateDocumentFavicon } from './components/AppIcon';
 import { FocusAccessory } from './components/FocusAccessory';
 import { FocusView } from './components/FocusView';
 import { StatsView } from './components/StatsView';
@@ -64,7 +69,51 @@ function playGentleChime() {
 export default function App() {
   const initial = useMemo(() => loadInitialData(), []);
 
-  const [activeTab, setActiveTab] = useState<TabId>('today');
+  const initialPreset = PRESET_DURATIONS[initial.settings.preset];
+  const initialDurationSecs = initialPreset[initial.timerPrefs.mode] * 60;
+
+  // Restore running/paused timer state cleanly across page reloads (launching.md)
+  const restoredTimer = useMemo(() => {
+    const p = initial.timerPrefs;
+    if (p.isRunning && p.endTimestamp) {
+      const left = Math.max(0, Math.ceil((p.endTimestamp - Date.now()) / 1000));
+      if (left > 0) {
+        return {
+          remaining: left,
+          isRunning: true,
+          hasStarted: true,
+          endTs: p.endTimestamp,
+        };
+      }
+      return {
+        remaining: initialDurationSecs,
+        isRunning: false,
+        hasStarted: false,
+        endTs: null as number | null,
+      };
+    }
+    if (
+      p.hasStarted &&
+      typeof p.remainingSeconds === 'number' &&
+      p.remainingSeconds > 0 &&
+      p.remainingSeconds < initialDurationSecs
+    ) {
+      return {
+        remaining: p.remainingSeconds,
+        isRunning: false,
+        hasStarted: true,
+        endTs: null as number | null,
+      };
+    }
+    return {
+      remaining: initialDurationSecs,
+      isRunning: false,
+      hasStarted: false,
+      endTs: null as number | null,
+    };
+  }, [initial.timerPrefs, initialDurationSecs]);
+
+  const [activeTab, setActiveTab] = useState<TabId>(initial.timerPrefs.activeTab ?? 'today');
   const [tasks, setTasks] = useState<StudyTask[]>(initial.tasks);
   const [sessions, setSessions] = useState<FocusSession[]>(initial.sessions);
   const [timerPrefs, setTimerPrefs] = useState<TimerPrefs>(initial.timerPrefs);
@@ -73,6 +122,7 @@ export default function App() {
   const [scrolled, setScrolled] = useState(false);
   const [hasOpenModal, setHasOpenModal] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [ambientPreview, setAmbientPreview] = useState<AmbientSoundId | null>(null);
 
   // Multi-step Undo stack (up to 10 snapshots)
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
@@ -85,21 +135,26 @@ export default function App() {
     () => ({
       focus: presetInfo.focus * 60,
       break: presetInfo.break * 60,
+      longBreak: presetInfo.longBreak * 60,
     }),
-    [presetInfo.focus, presetInfo.break]
+    [presetInfo.focus, presetInfo.break, presetInfo.longBreak]
   );
 
-  // Live Pomodoro timer lifted to App so switching tabs never resets it
   const [mode, setMode] = useState<TimerMode>(initial.timerPrefs.mode);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(
-    PRESET_DURATIONS[initial.settings.preset][initial.timerPrefs.mode] * 60
+    restoredTimer.remaining
   );
-  const [isRunning, setIsRunning] = useState(false);
-  const [hasStarted, setHasStarted] = useState(false);
+  const [isRunning, setIsRunning] = useState(restoredTimer.isRunning);
+  const [hasStarted, setHasStarted] = useState(restoredTimer.hasStarted);
   const [completedBanner, setCompletedBanner] = useState<TimerMode | null>(null);
-  const endTimestampRef = useRef<number | null>(null);
+  const endTimestampRef = useRef<number | null>(restoredTimer.endTs);
 
-  // Persist to localStorage
+  // Update dynamic favicon when App Icon theme changes
+  useEffect(() => {
+    updateDocumentFavicon(settings.appIcon);
+  }, [settings.appIcon]);
+
+  // Persist tasks, sessions, settings to localStorage
   useEffect(() => {
     saveTasks(tasks);
   }, [tasks]);
@@ -109,12 +164,44 @@ export default function App() {
   }, [sessions]);
 
   useEffect(() => {
-    saveTimerPrefs(timerPrefs);
-  }, [timerPrefs]);
-
-  useEffect(() => {
     saveSettings(settings);
   }, [settings]);
+
+  // Persist timer preferences & live countdown snapshot for instant state restoration
+  useEffect(() => {
+    const nextPrefs: TimerPrefs = {
+      ...timerPrefs,
+      mode,
+      activeTab,
+      remainingSeconds,
+      isRunning,
+      endTimestamp: isRunning ? endTimestampRef.current : null,
+      hasStarted,
+    };
+    saveTimerPrefs(nextPrefs);
+  }, [timerPrefs, mode, activeTab, remainingSeconds, isRunning, hasStarted]);
+
+  // Sync procedural Web Audio ambient soundscape
+  useEffect(() => {
+    const soundToPlay = ambientPreview ?? settings.ambientSound;
+    const shouldPlay =
+      ambientPreview !== null
+        ? ambientPreview !== 'off'
+        : isRunning && mode === 'focus' && settings.ambientSound !== 'off';
+    ambientAudio.sync(soundToPlay, settings.ambientVolume, shouldPlay);
+  }, [
+    ambientPreview,
+    settings.ambientSound,
+    settings.ambientVolume,
+    isRunning,
+    mode,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      ambientAudio.stop(true);
+    };
+  }, []);
 
   // Listen to scroll for compact glass toolbar & top edge fade
   useEffect(() => {
@@ -156,6 +243,12 @@ export default function App() {
           next.splice(Math.min(latest.index, next.length), 0, latest.task);
           return next;
         });
+      } else if (latest.type === 'clearCompleted') {
+        setTasks((cur) => {
+          const existingIds = new Set(cur.map((t) => t.id));
+          const restored = latest.removedTasks.filter((t) => !existingIds.has(t.id));
+          return [...cur, ...restored];
+        });
       } else {
         setTasks((cur) =>
           cur.map((t) =>
@@ -173,7 +266,7 @@ export default function App() {
         window.clearTimeout(toastTimeoutRef.current);
         toastTimeoutRef.current = null;
       }
-      setToastLabel(rest.length > 0 ? null : null);
+      setToastLabel(null);
       triggerHaptic(settings.hapticsEnabled, 'selection');
       return rest;
     });
@@ -248,15 +341,20 @@ export default function App() {
         triggerHaptic(settings.hapticsEnabled, 'success');
 
         if (mode === 'focus') {
+          const todayKey = getLocalDateKey();
+          const nextCycles =
+            (timerPrefs.cyclesDate === todayKey ? timerPrefs.completedCyclesToday : 0) + 1;
           recordSession(presetInfo.focus);
           if (settings.autoStartBreak) {
-            const breakSecs = presetInfo.break * 60;
-            setMode('break');
+            const nextBreakMode: TimerMode =
+              nextCycles % 4 === 0 ? 'longBreak' : 'break';
+            const breakSecs = presetInfo[nextBreakMode] * 60;
+            setMode(nextBreakMode);
             setRemainingSeconds(breakSecs);
             endTimestampRef.current = Date.now() + breakSecs * 1000;
             setHasStarted(true);
             setIsRunning(true);
-            setTimerPrefs((prev) => ({ ...prev, mode: 'break' }));
+            setTimerPrefs((prev) => ({ ...prev, mode: nextBreakMode }));
           }
         }
       }
@@ -270,8 +368,9 @@ export default function App() {
     settings.soundEnabled,
     settings.autoStartBreak,
     settings.hapticsEnabled,
-    presetInfo.focus,
-    presetInfo.break,
+    presetInfo,
+    timerPrefs.cyclesDate,
+    timerPrefs.completedCyclesToday,
   ]);
 
   // Task handlers
@@ -290,7 +389,13 @@ export default function App() {
 
   function handleUpdateTask(
     taskId: string,
-    updates: { title: string; estimatedPomodoros: number; tag?: TaskTag }
+    updates: {
+      title: string;
+      estimatedPomodoros: number;
+      tag?: TaskTag;
+      flagged?: boolean;
+      note?: string;
+    }
   ) {
     setTasks((prev) =>
       prev.map((t) =>
@@ -300,9 +405,18 @@ export default function App() {
               title: updates.title,
               estimatedPomodoros: updates.estimatedPomodoros,
               tag: updates.tag,
+              flagged: updates.flagged,
+              note: updates.note,
             }
           : t
       )
+    );
+    triggerHaptic(settings.hapticsEnabled, 'selection');
+  }
+
+  function handleToggleFlag(taskId: string) {
+    setTasks((prev) =>
+      prev.map((t) => (t.id === taskId ? { ...t, flagged: !t.flagged } : t))
     );
     triggerHaptic(settings.hapticsEnabled, 'selection');
   }
@@ -354,6 +468,21 @@ export default function App() {
     if (timerPrefs.activeTaskId === taskId) {
       setTimerPrefs((prev) => ({ ...prev, activeTaskId: null }));
     }
+  }
+
+  function handleClearCompleted() {
+    setTasks((prev) => {
+      const completed = prev.filter((t) => t.completed);
+      if (completed.length === 0) return prev;
+      pushUndo({
+        id: makeId('undo'),
+        type: 'clearCompleted',
+        label: `Đã dọn ${completed.length} việc đã xong`,
+        removedTasks: completed,
+      });
+      triggerHaptic(settings.hapticsEnabled, 'impact');
+      return prev.filter((t) => !t.completed);
+    });
   }
 
   function handleFocusTask(taskId: string) {
@@ -443,7 +572,47 @@ export default function App() {
     triggerHaptic(settings.hapticsEnabled, 'selection');
   }
 
-  // Global keyboard shortcuts (desktop / iPad keyboard)
+  // Backup Export / Import
+  function handleExportBackup() {
+    try {
+      const json = exportBackupJson(tasks, sessions, settings);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `focusflow-backup-${getLocalDateKey()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      triggerHaptic(settings.hapticsEnabled, 'success');
+    } catch {
+      showToast('Không thể xuất bản sao lưu');
+    }
+  }
+
+  function handleImportBackup(
+    rawText: string
+  ): { ok: true; summary: string } | { ok: false; error: string } {
+    const res = parseBackupJson(rawText);
+    if (!res.ok) return res;
+    setTasks(res.tasks);
+    setSessions(res.sessions);
+    setSettings(res.settings);
+    const nextPreset = PRESET_DURATIONS[res.settings.preset];
+    endTimestampRef.current = null;
+    setIsRunning(false);
+    setHasStarted(false);
+    setCompletedBanner(null);
+    setRemainingSeconds(nextPreset[mode] * 60);
+    triggerHaptic(res.settings.hapticsEnabled, 'success');
+    return {
+      ok: true,
+      summary: `Đã khôi phục ${res.tasks.length} việc học và ${res.sessions.length} phiên tập trung.`,
+    };
+  }
+
+  // Global keyboard shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -520,6 +689,7 @@ export default function App() {
       <SidebarNav
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
+        appIcon={settings.appIcon}
         sidebarFooter={
           <FocusAccessory
             visible={showAccessory}
@@ -558,8 +728,10 @@ export default function App() {
               quickAddInputRef={quickAddInputRef}
               onAddTask={handleAddTask}
               onUpdateTask={handleUpdateTask}
+              onToggleFlag={handleToggleFlag}
               onToggleComplete={handleToggleComplete}
               onDeleteTask={handleDeleteTask}
+              onClearCompleted={handleClearCompleted}
               onUndo={handleUndo}
               onFocusTask={handleFocusTask}
               onModalOpenChange={setHasOpenModal}
@@ -574,6 +746,7 @@ export default function App() {
               totalSeconds={durationSeconds[mode]}
               focusMinutes={presetInfo.focus}
               breakMinutes={presetInfo.break}
+              longBreakMinutes={presetInfo.longBreak}
               isRunning={isRunning}
               hasStarted={hasStarted}
               completedBanner={completedBanner}
@@ -593,6 +766,7 @@ export default function App() {
               onSelectTask={handleSelectTimerTask}
               onDismissBanner={() => setCompletedBanner(null)}
               onUpdateSettings={handleUpdateSettings}
+              onAmbientPreviewChange={setAmbientPreview}
               onModalOpenChange={setHasOpenModal}
               onOpenAbout={() => setAboutOpen(true)}
             />
@@ -601,6 +775,7 @@ export default function App() {
           {activeTab === 'stats' && (
             <StatsView
               sessions={sessions}
+              tasks={tasks}
               dailyGoalMinutes={settings.dailyGoalMinutes}
               onChangeDailyGoal={(mins) => handleUpdateSettings({ dailyGoalMinutes: mins })}
               onModalOpenChange={setHasOpenModal}
@@ -609,7 +784,14 @@ export default function App() {
           )}
         </main>
 
-        <AboutSheet open={aboutOpen} onClose={() => setAboutOpen(false)} />
+        <AboutSheet
+          open={aboutOpen}
+          appIcon={settings.appIcon}
+          onSelectAppIcon={(appIcon) => handleUpdateSettings({ appIcon })}
+          onExportBackup={handleExportBackup}
+          onImportBackup={handleImportBackup}
+          onClose={() => setAboutOpen(false)}
+        />
 
         <div className="scroll-edge-bottom" aria-hidden="true" />
 

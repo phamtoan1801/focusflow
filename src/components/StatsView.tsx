@@ -3,7 +3,7 @@ import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { FocusSession } from '../types';
+import type { FocusSession, StudyTask } from '../types';
 import { getLast7Days } from '../utils/date';
 import { BottomSheet } from './BottomSheet';
 import { CheckIcon, InfoIcon, TargetIcon } from './Icons';
@@ -11,6 +11,7 @@ import { Stepper } from './Stepper';
 
 interface StatsViewProps {
   sessions: FocusSession[];
+  tasks: StudyTask[];
   dailyGoalMinutes: number;
   onChangeDailyGoal: (minutes: number) => void;
   onModalOpenChange: (isOpen: boolean) => void;
@@ -28,6 +29,7 @@ function getNiceMaxMinutes(rawMax: number): number {
 
 export function StatsView({
   sessions,
+  tasks,
   dailyGoalMinutes,
   onChangeDailyGoal,
   onModalOpenChange,
@@ -35,6 +37,7 @@ export function StatsView({
 }: StatsViewProps) {
   const days = useMemo(() => getLast7Days(), []);
   const todayKey = days[days.length - 1].key;
+  const dayKeySet = useMemo(() => new Set(days.map((d) => d.key)), [days]);
   const [selectedKey, setSelectedKey] = useState<string>(todayKey);
   const [isScrubbing, setIsScrubbing] = useState(false);
 
@@ -74,6 +77,36 @@ export function StatsView({
   const avgPerDay = Math.round(total7Days / 7);
   const daysMetGoal = dailyTotals.filter((d) => d.metGoal).length;
   const todayMinutes = dailyTotals[dailyTotals.length - 1]?.minutes ?? 0;
+
+  const bestDay = useMemo(() => {
+    return dailyTotals.reduce(
+      (best, d) => (d.minutes > best.minutes ? d : best),
+      dailyTotals[0]
+    );
+  }, [dailyTotals]);
+
+  // Subject breakdown across the last 7 days
+  const subjectBreakdown = useMemo(() => {
+    const taskTagMap = new Map<string, string>();
+    for (const t of tasks) {
+      if (t.tag) taskTagMap.set(t.id, t.tag);
+    }
+    const totals = new Map<string, number>();
+    let grand = 0;
+    for (const s of sessions) {
+      if (!dayKeySet.has(s.date) || s.minutes <= 0) continue;
+      const subject = (s.taskId && taskTagMap.get(s.taskId)) || 'Tự do';
+      totals.set(subject, (totals.get(subject) ?? 0) + s.minutes);
+      grand += s.minutes;
+    }
+    return Array.from(totals.entries())
+      .map(([name, minutes]) => ({
+        name,
+        minutes,
+        pct: grand > 0 ? Math.round((minutes / grand) * 100) : 0,
+      }))
+      .sort((a, b) => b.minutes - a.minutes);
+  }, [sessions, tasks, dayKeySet]);
 
   const streak = useMemo(() => {
     const studyDates = new Set(sessions.filter((s) => s.minutes > 0).map((s) => s.date));
@@ -210,6 +243,11 @@ export function StatsView({
               <span className="stat-tile__unit">ngày liên tiếp</span>
             </div>
           </div>
+          {bestDay && bestDay.minutes > 0 && (
+            <p className="stats-best-day">
+              Ngày cao nhất: <strong>{bestDay.fullLabel}</strong> · {bestDay.minutes} phút
+            </p>
+          )}
         </section>
 
         <section className="card chart-card" aria-label="Biểu đồ số phút học 7 ngày gần nhất">
@@ -278,7 +316,8 @@ export function StatsView({
               />
 
               {dailyTotals.map((day, idx) => {
-                const heightPct = day.minutes > 0 ? Math.max(6, (day.minutes / chartMax) * 100) : 0;
+                const heightPct =
+                  day.minutes > 0 ? Math.max(6, (day.minutes / chartMax) * 100) : 0;
                 const isSelected = day.key === selectedDay.key;
                 return (
                   <button
@@ -298,7 +337,10 @@ export function StatsView({
                     onKeyDown={(e) => handleBarKeyDown(idx, e)}
                   >
                     <div className="bar-col__track">
-                      <div className="bar-col__bar-wrap" style={{ height: day.minutes > 0 ? `${heightPct}%` : '4px' }}>
+                      <div
+                        className="bar-col__bar-wrap"
+                        style={{ height: day.minutes > 0 ? `${heightPct}%` : '4px' }}
+                      >
                         {day.metGoal && (
                           <span className="bar-col__goal-mark" aria-hidden="true">
                             <CheckIcon size={10} />
@@ -327,6 +369,37 @@ export function StatsView({
 
           <p className="chart-hint">Kéo ngang qua biểu đồ hoặc dùng phím ← → để xem từng ngày</p>
         </section>
+
+        {subjectBreakdown.length > 0 && (
+          <section className="card subject-card" aria-label="Phân bổ theo môn học trong 7 ngày">
+            <h2 className="subject-card__title">Phân bổ theo môn học</h2>
+            <div className="subject-list">
+              {subjectBreakdown.map((item) => (
+                <div key={item.name} className="subject-row">
+                  <div className="subject-row__head">
+                    <span className="subject-row__name">{item.name}</span>
+                    <span className="subject-row__meta">
+                      {item.minutes} phút · {item.pct}%
+                    </span>
+                  </div>
+                  <div
+                    className="subject-row__track"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={item.pct}
+                    aria-label={`${item.name}: ${item.minutes} phút (${item.pct}%)`}
+                  >
+                    <div
+                      className="subject-row__fill"
+                      style={{ width: `${Math.max(4, item.pct)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="list-section" aria-label="Chi tiết 7 ngày qua">
           <div className="list-section__header">

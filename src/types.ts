@@ -11,6 +11,8 @@ export interface StudyTask {
   completedPomodoros: number;
   completed: boolean;
   tag?: TaskTag;
+  flagged?: boolean;
+  note?: string;
   createdAt: string;
   completedAt?: string;
 }
@@ -23,9 +25,13 @@ export interface FocusSession {
   completedAt: string;
 }
 
-export type TimerMode = 'focus' | 'break';
+export type TimerMode = 'focus' | 'break' | 'longBreak';
 
 export type PomodoroPresetId = 'classic' | 'deep' | 'quick';
+
+export type AmbientSoundId = 'off' | 'rain' | 'white' | 'cafe';
+
+export type AppIconTheme = 'blue' | 'mint' | 'orange';
 
 export interface AppSettings {
   preset: PomodoroPresetId;
@@ -33,6 +39,9 @@ export interface AppSettings {
   autoStartBreak: boolean;
   hapticsEnabled: boolean;
   dailyGoalMinutes: number;
+  ambientSound: AmbientSoundId;
+  ambientVolume: number; // 0.1 .. 1.0
+  appIcon: AppIconTheme;
 }
 
 export interface TimerPrefs {
@@ -40,6 +49,11 @@ export interface TimerPrefs {
   activeTaskId: string | null;
   completedCyclesToday: number;
   cyclesDate: string;
+  activeTab?: TabId;
+  remainingSeconds?: number;
+  isRunning?: boolean;
+  endTimestamp?: number | null;
+  hasStarted?: boolean;
 }
 
 export type UndoSnapshot =
@@ -57,6 +71,12 @@ export type UndoSnapshot =
       taskId: string;
       prevCompleted: boolean;
       prevCompletedAt?: string;
+    }
+  | {
+      id: string;
+      type: 'clearCompleted';
+      label: string;
+      removedTasks: StudyTask[];
     };
 
 export interface DayInfo {

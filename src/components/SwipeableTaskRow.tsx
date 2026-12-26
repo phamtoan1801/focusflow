@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { StudyTask } from '../types';
-import { CheckIcon, PlayIcon, TrashIcon } from './Icons';
+import { CheckIcon, FlagIcon, PlayIcon, TrashIcon } from './Icons';
 
 interface SwipeableTaskRowProps {
   task: StudyTask;
@@ -274,6 +274,12 @@ export function SwipeableTaskRow({
             {task.title}
           </span>
           <span className="task-subtitle">
+            {task.flagged && !task.completed && (
+              <span className="task-flag-badge">
+                <FlagIcon size={12} filled />
+                <span>Quan trọng</span>
+              </span>
+            )}
             <span>
               {task.completedPomodoros}/{task.estimatedPomodoros} phiên · {totalMinutes} phút
             </span>
@@ -282,6 +288,9 @@ export function SwipeableTaskRow({
               <span className="task-active-badge">· Đang tập trung</span>
             )}
           </span>
+          {task.note && (
+            <span className="task-note-preview">{task.note}</span>
+          )}
         </button>
 
         {!task.completed && (

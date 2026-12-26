@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent, RefObject } from 'react';
 import type { StudyTask, TaskTag } from '../types';
 import { TASK_TAGS } from '../types';
@@ -8,16 +8,21 @@ import { ContextMenu } from './ContextMenu';
 import type { ContextMenuItem } from './ContextMenu';
 import {
   CheckCircleIcon,
+  CloseCircleIcon,
   EditIcon,
+  FlagIcon,
   InfoIcon,
   PlayIcon,
   PlusIcon,
+  SearchIcon,
   TodayIcon,
   TrashIcon,
   UndoIcon,
 } from './Icons';
 import { Stepper } from './Stepper';
 import { SwipeableTaskRow } from './SwipeableTaskRow';
+
+type FilterScope = 'all' | 'flagged' | TaskTag;
 
 interface TodayViewProps {
   tasks: StudyTask[];
@@ -29,10 +34,18 @@ interface TodayViewProps {
   onAddTask: (title: string, estimatedPomodoros: number) => void;
   onUpdateTask: (
     taskId: string,
-    updates: { title: string; estimatedPomodoros: number; tag?: TaskTag }
+    updates: {
+      title: string;
+      estimatedPomodoros: number;
+      tag?: TaskTag;
+      flagged?: boolean;
+      note?: string;
+    }
   ) => void;
+  onToggleFlag: (taskId: string) => void;
   onToggleComplete: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
+  onClearCompleted: () => void;
   onUndo: () => void;
   onFocusTask: (taskId: string) => void;
   onModalOpenChange: (isOpen: boolean) => void;
@@ -48,8 +61,10 @@ export function TodayView({
   quickAddInputRef,
   onAddTask,
   onUpdateTask,
+  onToggleFlag,
   onToggleComplete,
   onDeleteTask,
+  onClearCompleted,
   onUndo,
   onFocusTask,
   onModalOpenChange,
@@ -57,6 +72,8 @@ export function TodayView({
 }: TodayViewProps) {
   const [title, setTitle] = useState('');
   const [estimated, setEstimated] = useState(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterScope, setFilterScope] = useState<FilterScope>('all');
   const [openRow, setOpenRow] = useState<{
     id: string | null;
     dir: 'left' | 'right' | null;
@@ -67,6 +84,8 @@ export function TodayView({
   const [editTitle, setEditTitle] = useState('');
   const [editEstimated, setEditEstimated] = useState(1);
   const [editTag, setEditTag] = useState<TaskTag | undefined>(undefined);
+  const [editFlagged, setEditFlagged] = useState(false);
+  const [editNote, setEditNote] = useState('');
 
   // Context menu state
   const [menuTask, setMenuTask] = useState<StudyTask | null>(null);
@@ -75,10 +94,35 @@ export function TodayView({
     onModalOpenChange(editingTask !== null || menuTask !== null);
   }, [editingTask, menuTask, onModalOpenChange]);
 
-  const incompleteTasks = tasks.filter((t) => !t.completed);
-  const completedTasks = tasks.filter((t) => t.completed);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isFiltered = normalizedQuery.length > 0 || filterScope !== 'all';
+
+  const { incompleteTasks, completedTasks } = useMemo(() => {
+    const matching = tasks.filter((t) => {
+      if (filterScope === 'flagged' && !t.flagged) return false;
+      if (
+        filterScope !== 'all' &&
+        filterScope !== 'flagged' &&
+        t.tag !== filterScope
+      ) {
+        return false;
+      }
+      if (normalizedQuery) {
+        const hay = `${t.title} ${t.note ?? ''} ${t.tag ?? ''}`.toLowerCase();
+        if (!hay.includes(normalizedQuery)) return false;
+      }
+      return true;
+    });
+
+    const inc = matching
+      .filter((t) => !t.completed)
+      .sort((a, b) => Number(Boolean(b.flagged)) - Number(Boolean(a.flagged)));
+    const done = matching.filter((t) => t.completed);
+    return { incompleteTasks: inc, completedTasks: done };
+  }, [tasks, filterScope, normalizedQuery]);
+
   const totalCount = tasks.length;
-  const doneCount = completedTasks.length;
+  const doneCount = tasks.filter((t) => t.completed).length;
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -99,6 +143,8 @@ export function TodayView({
     setEditTitle(task.title);
     setEditEstimated(task.estimatedPomodoros);
     setEditTag(task.tag);
+    setEditFlagged(Boolean(task.flagged));
+    setEditNote(task.note ?? '');
   }
 
   function handleSaveEdit() {
@@ -109,6 +155,8 @@ export function TodayView({
       title: trimmed,
       estimatedPomodoros: editEstimated,
       tag: editTag,
+      flagged: editFlagged,
+      note: editNote.trim() || undefined,
     });
     setEditingTask(null);
   }
@@ -123,6 +171,12 @@ export function TodayView({
         onSelect: () => onFocusTask(task.id),
       });
     }
+    items.push({
+      id: 'flag',
+      label: task.flagged ? 'Bỏ đánh dấu quan trọng' : 'Đánh dấu quan trọng',
+      icon: <FlagIcon size={18} filled={Boolean(task.flagged)} />,
+      onSelect: () => onToggleFlag(task.id),
+    });
     items.push({
       id: 'edit',
       label: 'Chỉnh sửa…',
@@ -203,6 +257,64 @@ export function TodayView({
         </div>
       </form>
 
+      {totalCount > 0 && (
+        <div className="filter-panel" aria-label="Tìm kiếm và lọc việc học">
+          <div className="search-bar">
+            <span className="search-bar__icon" aria-hidden="true">
+              <SearchIcon size={16} />
+            </span>
+            <input
+              type="search"
+              className="search-bar__input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm việc học…"
+              aria-label="Tìm việc học"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="search-bar__clear"
+                onClick={() => setSearchQuery('')}
+                aria-label="Xóa từ khóa tìm kiếm"
+              >
+                <CloseCircleIcon size={18} />
+              </button>
+            )}
+          </div>
+
+          <div
+            className="scope-strip"
+            role="group"
+            aria-label="Lọc theo nhãn môn học"
+          >
+            {(
+              [
+                { id: 'all', label: 'Tất cả' },
+                { id: 'flagged', label: 'Quan trọng' },
+                ...TASK_TAGS.map((t) => ({ id: t, label: t })),
+              ] as Array<{ id: FilterScope; label: string }>
+            ).map((scope) => {
+              const active = filterScope === scope.id;
+              return (
+                <button
+                  key={scope.id}
+                  type="button"
+                  className={`scope-pill${active ? ' is-selected' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => setFilterScope(scope.id)}
+                >
+                  {scope.id === 'flagged' && (
+                    <FlagIcon size={12} filled={active} />
+                  )}
+                  <span>{scope.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {totalCount === 0 ? (
         <div className="card empty-state">
           <div className="empty-state__icon" aria-hidden="true">
@@ -212,6 +324,29 @@ export function TodayView({
           <p className="empty-state__desc">
             Thêm một mục tiêu nhỏ ở trên để bắt đầu phiên học tập trung đầu tiên.
           </p>
+        </div>
+      ) : incompleteTasks.length === 0 && completedTasks.length === 0 ? (
+        <div className="card empty-state">
+          <div className="empty-state__icon" aria-hidden="true">
+            <SearchIcon size={22} />
+          </div>
+          <h2 className="empty-state__title">Không tìm thấy việc học phù hợp</h2>
+          <p className="empty-state__desc">
+            Thử đổi từ khóa tìm kiếm hoặc chọn bộ lọc khác.
+          </p>
+          {isFiltered && (
+            <button
+              type="button"
+              className="btn btn--tinted"
+              style={{ marginTop: 6 }}
+              onClick={() => {
+                setSearchQuery('');
+                setFilterScope('all');
+              }}
+            >
+              Xóa bộ lọc
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -248,6 +383,15 @@ export function TodayView({
             <section className="list-section" aria-label="Việc đã hoàn thành">
               <div className="list-section__header">
                 <span>Đã hoàn thành ({completedTasks.length})</span>
+                {!isFiltered && (
+                  <button
+                    type="button"
+                    className="list-section__action"
+                    onClick={onClearCompleted}
+                  >
+                    Dọn sạch
+                  </button>
+                )}
               </div>
               <div className="task-list">
                 {completedTasks.map((task) => (
@@ -301,7 +445,7 @@ export function TodayView({
         confirmDisabled={!editTitle.trim()}
         onClose={() => setEditingTask(null)}
         onConfirm={handleSaveEdit}
-        initialDetent="medium"
+        initialDetent="large"
       >
         <div className="editor-stack">
           <div className="editor-field-group">
@@ -318,11 +462,28 @@ export function TodayView({
             />
           </div>
 
-          <div className="list">
+          <div className="editor-field-group">
+            <label htmlFor="edit-task-note" className="editor-label">
+              Ghi chú ngắn
+            </label>
+            <input
+              id="edit-task-note"
+              type="text"
+              className="field editor-field"
+              value={editNote}
+              onChange={(e) => setEditNote(e.target.value)}
+              placeholder="VD: Trang 42–58, làm bài tập 1–5…"
+            />
+          </div>
+
+          <div className="list" style={{ marginBottom: 0 }}>
             <div className="list-row">
               <div className="editor-stepper-label">
                 <span className="t-body">Số phiên dự kiến</span>
-                <span className="t-footnote t-secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                <span
+                  className="t-footnote t-secondary"
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                >
                   {editEstimated} phiên · {editEstimated * focusMinutesPerSession} phút
                 </span>
               </div>
@@ -334,6 +495,18 @@ export function TodayView({
                 onChange={setEditEstimated}
                 decrementLabel="Giảm số phiên dự kiến"
                 incrementLabel="Tăng số phiên dự kiến"
+              />
+            </div>
+
+            <div className="list-row">
+              <span id="edit-flag-label">Đánh dấu quan trọng</span>
+              <button
+                type="button"
+                className="switch"
+                role="switch"
+                aria-checked={editFlagged}
+                aria-labelledby="edit-flag-label"
+                onClick={() => setEditFlagged((v) => !v)}
               />
             </div>
           </div>

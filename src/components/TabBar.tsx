@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react';
-import type { TabId } from '../types';
+import type { AppIconTheme, TabId } from '../types';
+import { AppIcon } from './AppIcon';
 import { FocusIcon, StatsIcon, TodayIcon } from './Icons';
 
 interface TabBarProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
+  appIcon?: AppIconTheme;
   sidebarFooter?: ReactNode;
 }
 
@@ -57,13 +59,16 @@ export function TabBar({ activeTab, onSelectTab }: TabBarProps) {
   );
 }
 
-export function SidebarNav({ activeTab, onSelectTab, sidebarFooter }: TabBarProps) {
+export function SidebarNav({
+  activeTab,
+  onSelectTab,
+  appIcon = 'blue',
+  sidebarFooter,
+}: TabBarProps) {
   return (
     <aside className="sidebar glass" aria-label="Điều hướng chính">
       <div className="sidebar-brand">
-        <div className="sidebar-brand__mark" aria-hidden="true">
-          <FocusIcon filled size={18} />
-        </div>
+        <AppIcon theme={appIcon} size={32} />
         <span className="sidebar-brand__name">FocusFlow</span>
       </div>
       {TABS.map((tab) => {

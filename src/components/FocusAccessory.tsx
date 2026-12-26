@@ -35,7 +35,15 @@ export function FocusAccessory({
   const elapsed = Math.max(0, totalSeconds - remainingSeconds);
   const progress = totalSeconds > 0 ? Math.min(1, elapsed / totalSeconds) : 0;
   const dashOffset = MINI_CIRC * (1 - progress);
-  const label = taskTitle ?? (mode === 'focus' ? 'Phiên tập trung' : 'Nghỉ ngắn');
+  const modeShort =
+    mode === 'break' ? 'Nghỉ · ' : mode === 'longBreak' ? 'Nghỉ dài · ' : '';
+  const label =
+    taskTitle ??
+    (mode === 'focus'
+      ? 'Phiên tập trung'
+      : mode === 'longBreak'
+        ? 'Nghỉ dài'
+        : 'Nghỉ ngắn');
 
   return (
     <div
@@ -68,7 +76,7 @@ export function FocusAccessory({
             strokeWidth={MINI_STROKE}
           />
           <circle
-            className={`focus-accessory__arc${mode === 'break' ? ' is-break' : ''}`}
+            className={`focus-accessory__arc${mode !== 'focus' ? ' is-break' : ''}`}
             cx={MINI_SIZE / 2}
             cy={MINI_SIZE / 2}
             r={MINI_RADIUS}
@@ -81,7 +89,7 @@ export function FocusAccessory({
         <span className="focus-accessory__text">
           <span className="focus-accessory__title">{label}</span>
           <span className="focus-accessory__time">
-            {mode === 'break' ? 'Nghỉ · ' : ''}
+            {modeShort}
             {formatClock(remainingSeconds)}
             {!isRunning ? ' · Tạm dừng' : ''}
           </span>
